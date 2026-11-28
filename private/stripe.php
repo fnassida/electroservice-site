@@ -45,6 +45,25 @@ function stripe_api(string $method, string $path, array $params = [], ?string $i
     return $j;
 }
 
+// Stripe's v2 API (JSON body, version header). Used to create tech payout accounts, which Stripe
+// now requires for new Connect platforms. Everything else still uses the v1 calls above.
+const STRIPE_V2_VERSION = '2026-11-18.endive';
+function stripe_api_v2(string $method, string $path, array $body = [], ?string $idempotencyKey = null): array {
+    if (!stripe_enabled()) return stripe_fail('Payments are not set up yet.');
+    $url = cfg('stripe_api_base', 'https://api.stripe.com') . '/v2/' . ltrim($path, '/');
+    $headers = ['Authorization: Bearer ' . stripe_key(), 'Content-Type: application/json', 'Stripe-Version: ' . STRIPE_V2_VERSION];
+    if ($idempotencyKey) $headers[] = 'Idempotency-Key: ' . $idempotencyKey;
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_HTTPHEADER => $headers]);
+    if ($method !== 'GET') curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_SLASHES));
+    $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
+    if ($raw === false) return stripe_fail('Could not reach Stripe: ' . $err);
+    $j = json_decode((string)$raw, true);
+    if (!is_array($j)) return stripe_fail('Unexpected response from Stripe (HTTP ' . $code . ').');
+    if ($code >= 400 || isset($j['error'])) return stripe_fail($method . ' ' . $path . ': ' . ($j['error']['message'] ?? ('HTTP ' . $code)));
+    return $j;
+}
+
 function stripe_tax_on(): bool { return setting('stripe_tax', '0') === '1'; }
 
 // ---------------------------------------------------------------- tech payout accounts
@@ -56,7 +75,8 @@ function stripe_account_row(int $userId): ?array {
 
 function tech_can_be_paid(int $userId): bool {
     $r = stripe_account_row($userId);
-    return $r && (int)$r['transfers_active'] === 1 && (int)$r['payouts_enabled'] === 1;
+    // Once Stripe can transfer to the account, the tech can be paid. Stripe then pays out to their bank on its own schedule.
+    return $r && (int)$r['transfers_active'] === 1;
 }
 
 // Creates the tech's connected account the first time. The platform controls fees and losses,
@@ -64,18 +84,15 @@ function tech_can_be_paid(int $userId): bool {
 function stripe_ensure_account(array $user): ?string {
     $r = stripe_account_row((int)$user['id']);
     if ($r) return $r['account_id'];
-    $acct = stripe_api('POST', 'accounts', [
-        'country' => 'US',
-        'email'   => $user['email'],
-        'controller' => [
-            'fees'                   => ['payer' => 'application'],
-            'losses'                 => ['payments' => 'application'],
-            'stripe_dashboard'       => ['type' => 'express'],
-            'requirement_collection' => 'stripe',
-        ],
-        'capabilities' => ['transfers' => ['requested' => 'true']],
-        'business_profile' => ['product_description' => 'Independent IT and low-voltage field technician'],
-        'metadata' => ['user_id' => (string)$user['id']],
+    // Accounts v2: a "recipient" that can receive transfers, Express dashboard, platform pays fees and owns losses.
+    $acct = stripe_api_v2('POST', 'core/accounts', [
+        'contact_email' => $user['email'],
+        'display_name'  => $user['full_name'],
+        'identity'      => ['country' => 'US'],
+        'dashboard'     => 'express',
+        'defaults'      => ['responsibilities' => ['fees_collector' => 'application', 'losses_collector' => 'application']],
+        'configuration' => ['recipient' => ['capabilities' => ['stripe_balance' => ['stripe_transfers' => ['requested' => true]]]]],
+        'metadata'      => ['user_id' => (string)$user['id']],
     ], 'acct-user-' . $user['id'] . '-' . bin2hex(random_bytes(6)));   // fresh per attempt so a failed try isn't replayed; the stripe_accounts row prevents duplicates
     if (empty($acct['id'])) { if (empty($GLOBALS['stripe_last_error'])) stripe_fail('Stripe did not return an account.'); return null; }
     db()->prepare('INSERT INTO stripe_accounts (user_id, account_id, transfers_active, payouts_enabled, details_submitted, updated_at) VALUES (?,?,0,0,0,?)')
