@@ -21,7 +21,7 @@ if (stripe_enabled()) {
     if (isset($_GET['refresh'])) {   // Stripe's link expired; make a new one.
         if ($url = onboarding_link($u, $self)) redirect($url);
         flash('Stripe could not start payout setup. Try again in a few minutes.'
-            . (stripe_test_mode() && !empty($GLOBALS['stripe_last_error']) ? ' (Test mode detail from Stripe: ' . $GLOBALS['stripe_last_error'] . ')' : ''));
+            . (!str_starts_with(stripe_key(), 'sk_live_') && !empty($GLOBALS['stripe_last_error']) ? ' (Detail from Stripe: ' . $GLOBALS['stripe_last_error'] . ')' : ''));
         redirect($self);
     }
     if (isset($_GET['return']) && ($r = stripe_account_row($uid))) {
@@ -42,7 +42,7 @@ if (stripe_enabled()) {
         }
         if ($url = onboarding_link($u, $self)) { log_activity($uid, 'payout_setup_started'); redirect($url); }
         flash('Stripe could not start payout setup. Try again in a few minutes.'
-            . (stripe_test_mode() && !empty($GLOBALS['stripe_last_error']) ? ' (Test mode detail from Stripe: ' . $GLOBALS['stripe_last_error'] . ')' : ''));
+            . (!str_starts_with(stripe_key(), 'sk_live_') && !empty($GLOBALS['stripe_last_error']) ? ' (Detail from Stripe: ' . $GLOBALS['stripe_last_error'] . ')' : ''));
         redirect($self);
     }
 }

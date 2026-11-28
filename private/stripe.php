@@ -7,8 +7,11 @@
 //   3. If the job is cancelled before payout, the provider is refunded in full.
 // The platform is responsible for fees and losses on the connected accounts.
 
-function stripe_enabled(): bool { return (bool)cfg('stripe_secret_key'); }
-function stripe_test_mode(): bool { return str_starts_with((string)cfg('stripe_secret_key'), 'sk_test_') || str_starts_with((string)cfg('stripe_secret_key'), 'rk_test_'); }
+// Trimmed, because a key pasted into config.php can pick up a space or line break.
+function stripe_key(): string { return trim((string)cfg('stripe_secret_key')); }
+function stripe_enabled(): bool { return stripe_key() !== ''; }
+function stripe_test_mode(): bool { return str_starts_with(stripe_key(), 'sk_test_') || str_starts_with(stripe_key(), 'rk_test_'); }
+function stripe_fail(string $msg): array { $GLOBALS['stripe_last_error'] = $msg; log_activity(null, 'stripe_error', $msg); return ['error' => ['message' => $msg]]; }
 
 // Minimal Stripe API client (no Composer on shared hosting).
 function stripe_api(string $method, string $path, array $params = [], ?string $idempotencyKey = null): array {
@@ -17,7 +20,7 @@ function stripe_api(string $method, string $path, array $params = [], ?string $i
     $url = $base . '/v1/' . ltrim($path, '/');
     $body = http_build_query($params);
     if ($method === 'GET' && $body !== '') { $url .= '?' . $body; $body = ''; }
-    $headers = ['Authorization: Bearer ' . cfg('stripe_secret_key'), 'Content-Type: application/x-www-form-urlencoded'];
+    $headers = ['Authorization: Bearer ' . stripe_key(), 'Content-Type: application/x-www-form-urlencoded'];
     if ($idempotencyKey) $headers[] = 'Idempotency-Key: ' . $idempotencyKey;
     $ch = curl_init($url);
     curl_setopt_array($ch, [
@@ -31,9 +34,9 @@ function stripe_api(string $method, string $path, array $params = [], ?string $i
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $err = curl_error($ch);
     curl_close($ch);
-    if ($raw === false) return ['error' => ['message' => 'Could not reach Stripe: ' . $err]];
+    if ($raw === false) return stripe_fail('Could not reach Stripe: ' . $err);
     $j = json_decode((string)$raw, true);
-    if (!is_array($j)) return ['error' => ['message' => 'Unexpected response from Stripe (HTTP ' . $code . ').']];
+    if (!is_array($j)) return stripe_fail('Unexpected response from Stripe (HTTP ' . $code . ').');
     if ($code >= 400 && !isset($j['error'])) $j['error'] = ['message' => 'Stripe returned HTTP ' . $code];
     if (isset($j['error'])) {
         log_activity(null, 'stripe_error', $method . ' ' . $path . ': ' . ($j['error']['message'] ?? '?'));
@@ -74,7 +77,7 @@ function stripe_ensure_account(array $user): ?string {
         'business_profile' => ['product_description' => 'Independent IT and low-voltage field technician'],
         'metadata' => ['user_id' => (string)$user['id']],
     ], 'acct-user-' . $user['id']);
-    if (empty($acct['id'])) return null;
+    if (empty($acct['id'])) { if (empty($GLOBALS['stripe_last_error'])) stripe_fail('Stripe did not return an account.'); return null; }
     db()->prepare('INSERT INTO stripe_accounts (user_id, account_id, transfers_active, payouts_enabled, details_submitted, updated_at) VALUES (?,?,0,0,0,?)')
         ->execute([(int)$user['id'], $acct['id'], now()]);
     log_activity((int)$user['id'], 'stripe_account_created', $acct['id']);
