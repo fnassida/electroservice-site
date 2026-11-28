@@ -20,7 +20,8 @@ function onboarding_link(array $u, string $self): ?string {
 if (stripe_enabled()) {
     if (isset($_GET['refresh'])) {   // Stripe's link expired; make a new one.
         if ($url = onboarding_link($u, $self)) redirect($url);
-        flash('Stripe could not start payout setup. Try again in a few minutes.');
+        flash('Stripe could not start payout setup. Try again in a few minutes.'
+            . (stripe_test_mode() && !empty($GLOBALS['stripe_last_error']) ? ' (Test mode detail from Stripe: ' . $GLOBALS['stripe_last_error'] . ')' : ''));
         redirect($self);
     }
     if (isset($_GET['return']) && ($r = stripe_account_row($uid))) {
@@ -40,7 +41,8 @@ if (stripe_enabled()) {
             redirect($self);
         }
         if ($url = onboarding_link($u, $self)) { log_activity($uid, 'payout_setup_started'); redirect($url); }
-        flash('Stripe could not start payout setup. Try again in a few minutes.');
+        flash('Stripe could not start payout setup. Try again in a few minutes.'
+            . (stripe_test_mode() && !empty($GLOBALS['stripe_last_error']) ? ' (Test mode detail from Stripe: ' . $GLOBALS['stripe_last_error'] . ')' : ''));
         redirect($self);
     }
 }

@@ -35,7 +35,10 @@ function stripe_api(string $method, string $path, array $params = [], ?string $i
     $j = json_decode((string)$raw, true);
     if (!is_array($j)) return ['error' => ['message' => 'Unexpected response from Stripe (HTTP ' . $code . ').']];
     if ($code >= 400 && !isset($j['error'])) $j['error'] = ['message' => 'Stripe returned HTTP ' . $code];
-    if (isset($j['error'])) log_activity(null, 'stripe_error', $method . ' ' . $path . ': ' . ($j['error']['message'] ?? '?'));
+    if (isset($j['error'])) {
+        log_activity(null, 'stripe_error', $method . ' ' . $path . ': ' . ($j['error']['message'] ?? '?'));
+        $GLOBALS['stripe_last_error'] = (string)($j['error']['message'] ?? '');
+    }
     return $j;
 }
 
