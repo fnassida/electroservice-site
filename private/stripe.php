@@ -76,7 +76,7 @@ function stripe_ensure_account(array $user): ?string {
         'capabilities' => ['transfers' => ['requested' => 'true']],
         'business_profile' => ['product_description' => 'Independent IT and low-voltage field technician'],
         'metadata' => ['user_id' => (string)$user['id']],
-    ], 'acct-user-' . $user['id']);
+    ], 'acct-user-' . $user['id'] . '-' . bin2hex(random_bytes(6)));   // fresh per attempt so a failed try isn't replayed; the stripe_accounts row prevents duplicates
     if (empty($acct['id'])) { if (empty($GLOBALS['stripe_last_error'])) stripe_fail('Stripe did not return an account.'); return null; }
     db()->prepare('INSERT INTO stripe_accounts (user_id, account_id, transfers_active, payouts_enabled, details_submitted, updated_at) VALUES (?,?,0,0,0,?)')
         ->execute([(int)$user['id'], $acct['id'], now()]);
@@ -211,7 +211,8 @@ function stripe_release_payout(int $woId): string {
         'metadata' => ['work_order_id' => (string)$woId],
     ];
     if ($pay['charge_id']) $params['source_transaction'] = $pay['charge_id'];
-    $tr = stripe_api('POST', 'transfers', $params, 'wo-' . $woId . '-payout-' . $pay['id']);
+    // The minute in the key stops a double click paying twice, while a failed try can be retried a minute later.
+    $tr = stripe_api('POST', 'transfers', $params, 'wo-' . $woId . '-payout-' . $pay['id'] . '-' . gmdate('YmdHi'));
     if (empty($tr['id'])) {
         db()->prepare("UPDATE payments SET payout_status = 'failed', updated_at = ? WHERE id = ?")->execute([now(), $pay['id']]);
         return 'Stripe refused the payout: ' . ($tr['error']['message'] ?? 'unknown error');
@@ -246,7 +247,7 @@ function stripe_refund(int $woId, string $reason, ?int $byUser = null): string {
     if (!$pay || $pay['status'] !== 'paid') return 'Nothing to refund.';
     if ($pay['payout_status'] === 'sent') return 'The tech has already been paid, so this needs to be handled in the Stripe Dashboard.';
     $r = stripe_api('POST', 'refunds', ['payment_intent' => $pay['payment_intent_id'], 'metadata' => ['work_order_id' => (string)$woId, 'reason' => mb_substr($reason, 0, 200)]],
-                    'wo-' . $woId . '-refund-' . $pay['id']);
+                    'wo-' . $woId . '-refund-' . $pay['id'] . '-' . gmdate('YmdHi'));
     if (empty($r['id'])) return 'Stripe refused the refund: ' . ($r['error']['message'] ?? 'unknown error');
     db()->prepare("UPDATE payments SET status = 'refunded', refunded_at = ?, updated_at = ? WHERE id = ?")->execute([now(), now(), $pay['id']]);
     log_activity($byUser, 'job_refunded', "#$woId " . money((int)$pay['total_cents']) . ' ' . $reason);
