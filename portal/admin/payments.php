@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $rows = db()->query("SELECT p.*, w.title, w.status AS wo_status, pu.company, tu.full_name AS tech_name
                      FROM payments p JOIN work_orders w ON w.id = p.work_order_id
                      LEFT JOIN users pu ON pu.id = p.provider_id LEFT JOIN users tu ON tu.id = w.tech_id
-                     WHERE p.status <> 'expired' ORDER BY p.id DESC LIMIT 300")->fetchAll();
+                     WHERE p.status <> 'expired' AND p.livemode = " . stripe_livemode() . " ORDER BY p.id DESC LIMIT 300")->fetchAll();
 $sum = fn(string $col, array $statuses) => array_sum(array_map(fn($r) => in_array($r['status'], $statuses, true) ? (int)$r[$col] : 0, $rows));
 $fees = $sum('fee_cents', ['paid', 'disputed']);
 $tax = $sum('tax_cents', ['paid', 'disputed']);
@@ -74,7 +74,7 @@ page_start('Payments', $admin);
 <?php if (!stripe_enabled()): ?>
   <p class="error">Stripe isn't connected. Add <code>stripe_secret_key</code> to private/config.php.</p>
 <?php else: ?>
-  <p>Stripe is connected in <strong><?= $mode ?> mode</strong>.<?= $mode === 'test' ? ' No real money moves.' : '' ?></p>
+  <p>Stripe is connected in <strong><?= $mode ?> mode</strong>.<?= $mode === 'test' ? ' No real money moves.' : ' Real cards are charged.' ?> This page shows <?= $mode ?>-mode payments only.</p>
   <?php if (!stripe_webhook_secret() || $whMode !== $mode): ?>
     <p class="error">Stripe can't notify the site about payments yet<?= $whMode && $whMode !== $mode ? ' in ' . $mode . ' mode' : '' ?>. Payments still record when providers return from checkout, but refunds and disputes made in Stripe won't show here until you turn this on.</p>
   <?php endif; ?>

@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS payments (
     fee_cents INTEGER NOT NULL,           -- platform fee
     tax_cents INTEGER NOT NULL DEFAULT 0, -- sales tax collected by Stripe Tax
     total_cents INTEGER NOT NULL,         -- what the provider was charged
+    livemode TINYINT NOT NULL DEFAULT 0,  -- 1 = real money, 0 = Stripe test mode
     status VARCHAR(16) NOT NULL,          -- pending | paid | refunded | disputed | expired
     payout_status VARCHAR(16) NOT NULL DEFAULT 'none',  -- none | waiting | sent | failed
     transfer_id VARCHAR(255) NULL,
@@ -200,6 +201,7 @@ CREATE TABLE IF NOT EXISTS stripe_accounts (
     transfers_active TINYINT NOT NULL DEFAULT 0,
     payouts_enabled TINYINT NOT NULL DEFAULT 0,
     details_submitted TINYINT NOT NULL DEFAULT 0,
+    livemode TINYINT NOT NULL DEFAULT 0,
     updated_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

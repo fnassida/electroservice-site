@@ -65,6 +65,11 @@ function ensure_schema(PDO $pdo): void {
         $stmt = trim(implode("\n", $lines));
         if ($stmt !== '') $pdo->exec($stmt);
     }
+    // Columns added after a table was first created (CREATE TABLE IF NOT EXISTS won't add them).
+    foreach ([['payments', 'livemode', 'TINYINT NOT NULL DEFAULT 0'], ['stripe_accounts', 'livemode', 'TINYINT NOT NULL DEFAULT 0']] as [$t, $c, $def]) {
+        try { $pdo->query("SELECT $c FROM $t LIMIT 1"); }
+        catch (PDOException $e) { $pdo->exec("ALTER TABLE $t ADD COLUMN $c $def"); }
+    }
     $pdo->prepare('DELETE FROM settings WHERE k = ?')->execute(['schema_hash']);
     $pdo->prepare('INSERT INTO settings (k, v) VALUES (?, ?)')->execute(['schema_hash', $hash]);
 }
@@ -507,7 +512,7 @@ function run_daily_jobs(bool $force = false): void {
     try {
         if (stripe_enabled()) {
             $ids = db()->query("SELECT DISTINCT a.account_id FROM payments p JOIN work_orders w ON w.id = p.work_order_id
-                                JOIN stripe_accounts a ON a.user_id = w.tech_id WHERE p.status = 'paid' AND p.payout_status IN ('waiting','none') AND w.status = 'approved'")->fetchAll(PDO::FETCH_COLUMN);
+                                JOIN stripe_accounts a ON a.user_id = w.tech_id AND a.livemode = p.livemode WHERE p.status = 'paid' AND p.payout_status IN ('waiting','none') AND w.status = 'approved' AND p.livemode = " . stripe_livemode())->fetchAll(PDO::FETCH_COLUMN);
             foreach ($ids as $a) stripe_refresh_account($a);
             stripe_release_waiting();
         }

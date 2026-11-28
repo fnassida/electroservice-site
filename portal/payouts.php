@@ -50,8 +50,8 @@ if (stripe_enabled()) {
 $acct = stripe_account_row($uid);
 $ready = tech_can_be_paid($uid);
 $st = db()->prepare("SELECT p.*, w.title, w.status AS wo_status FROM payments p JOIN work_orders w ON w.id = p.work_order_id
-                     WHERE w.tech_id = ? AND p.status IN ('paid','disputed','refunded') ORDER BY p.id DESC LIMIT 100");
-$st->execute([$uid]);
+                     WHERE w.tech_id = ? AND p.livemode = ? AND p.status IN ('paid','disputed','refunded') ORDER BY p.id DESC LIMIT 100");
+$st->execute([$uid, stripe_livemode()]);
 $rows = $st->fetchAll();
 $sent = array_sum(array_map(fn($r) => $r['payout_status'] === 'sent' ? (int)$r['amount_cents'] : 0, $rows));
 $held = array_sum(array_map(fn($r) => $r['status'] === 'paid' && $r['payout_status'] !== 'sent' ? (int)$r['amount_cents'] : 0, $rows));

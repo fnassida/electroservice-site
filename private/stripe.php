@@ -10,6 +10,7 @@
 // Trimmed, because a key pasted into config.php can pick up a space or line break.
 function stripe_key(): string { return trim((string)cfg('stripe_secret_key')); }
 function stripe_enabled(): bool { return stripe_key() !== ''; }
+function stripe_livemode(): int { return str_starts_with(stripe_key(), 'sk_live_') || str_starts_with(stripe_key(), 'rk_live_') ? 1 : 0; }
 function stripe_test_mode(): bool { return str_starts_with(stripe_key(), 'sk_test_') || str_starts_with(stripe_key(), 'rk_test_'); }
 function stripe_fail(string $msg): array { $GLOBALS['stripe_last_error'] = $msg; log_activity(null, 'stripe_error', $msg); return ['error' => ['message' => $msg]]; }
 
@@ -68,8 +69,9 @@ function stripe_tax_on(): bool { return setting('stripe_tax', '0') === '1'; }
 
 // ---------------------------------------------------------------- tech payout accounts
 function stripe_account_row(int $userId): ?array {
-    $st = db()->prepare('SELECT * FROM stripe_accounts WHERE user_id = ?');
-    $st->execute([$userId]);
+    // Test-mode and live-mode Stripe accounts are separate, so only use the one for the current key.
+    $st = db()->prepare('SELECT * FROM stripe_accounts WHERE user_id = ? AND livemode = ?');
+    $st->execute([$userId, stripe_livemode()]);
     return $st->fetch() ?: null;
 }
 
@@ -95,8 +97,9 @@ function stripe_ensure_account(array $user): ?string {
         'metadata'      => ['user_id' => (string)$user['id']],
     ], 'acct-user-' . $user['id'] . '-' . bin2hex(random_bytes(6)));   // fresh per attempt so a failed try isn't replayed; the stripe_accounts row prevents duplicates
     if (empty($acct['id'])) { if (empty($GLOBALS['stripe_last_error'])) stripe_fail('Stripe did not return an account.'); return null; }
-    db()->prepare('INSERT INTO stripe_accounts (user_id, account_id, transfers_active, payouts_enabled, details_submitted, updated_at) VALUES (?,?,0,0,0,?)')
-        ->execute([(int)$user['id'], $acct['id'], now()]);
+    db()->prepare('DELETE FROM stripe_accounts WHERE user_id = ?')->execute([(int)$user['id']]);   // drop a test-mode row when going live
+    db()->prepare('INSERT INTO stripe_accounts (user_id, account_id, transfers_active, payouts_enabled, details_submitted, livemode, updated_at) VALUES (?,?,0,0,0,?,?)')
+        ->execute([(int)$user['id'], $acct['id'], stripe_livemode(), now()]);
     log_activity((int)$user['id'], 'stripe_account_created', $acct['id']);
     return $acct['id'];
 }
@@ -115,8 +118,8 @@ function stripe_refresh_account(string $accountId): void {
 
 // ---------------------------------------------------------------- job payments
 function job_payment(int $woId): ?array {
-    $st = db()->prepare("SELECT * FROM payments WHERE work_order_id = ? AND status <> 'expired' ORDER BY id DESC LIMIT 1");
-    $st->execute([$woId]);
+    $st = db()->prepare("SELECT * FROM payments WHERE work_order_id = ? AND status <> 'expired' AND livemode = ? ORDER BY id DESC LIMIT 1");
+    $st->execute([$woId, stripe_livemode()]);
     return $st->fetch() ?: null;
 }
 
@@ -165,8 +168,8 @@ function stripe_start_checkout(array $wo, array $provider): array {
     if ($existing) {
         db()->prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ?")->execute([now(), $existing['id']]);
     }
-    db()->prepare("INSERT INTO payments (work_order_id, provider_id, tech_id, checkout_session_id, amount_cents, fee_cents, tax_cents, total_cents, status, payout_status, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,0,?,'pending','none',?,?)")
+    db()->prepare("INSERT INTO payments (work_order_id, provider_id, tech_id, checkout_session_id, amount_cents, fee_cents, tax_cents, total_cents, status, payout_status, livemode, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,0,?,'pending','none'," . stripe_livemode() . ",?,?)")
         ->execute([$woId, (int)$wo['provider_id'], $wo['tech_id'] ? (int)$wo['tech_id'] : null, $s['id'],
                    (int)$wo['pay_cents'], (int)$wo['fee_cents'], (int)$wo['pay_cents'] + (int)$wo['fee_cents'], now(), now()]);
     log_activity((int)$provider['id'], 'checkout_started', "#$woId " . $s['id']);
@@ -247,7 +250,7 @@ function stripe_release_payout(int $woId): string {
 // Pays out every approved job that was waiting on this tech's payout setup.
 function stripe_release_waiting(?int $techId = null): int {
     $sql = "SELECT p.work_order_id FROM payments p JOIN work_orders w ON w.id = p.work_order_id
-            WHERE p.status = 'paid' AND p.payout_status IN ('waiting','none') AND w.status = 'approved'";
+            WHERE p.status = 'paid' AND p.payout_status IN ('waiting','none') AND w.status = 'approved' AND p.livemode = " . stripe_livemode() . "";
     $args = [];
     if ($techId) { $sql .= ' AND w.tech_id = ?'; $args[] = $techId; }
     $st = db()->prepare($sql); $st->execute($args);
